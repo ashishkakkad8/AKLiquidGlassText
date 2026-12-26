@@ -34,6 +34,8 @@ public struct AKLiquidGlassTextSettings {
     public var letterSpacing: Double
     /// Distance at which neighboring glass shapes blend together.
     public var containerSpacing: Double
+    /// Vertical spacing between explicit text lines.
+    public var lineSpacing: Double
 
     public init(
         clear: Bool = false,
@@ -42,7 +44,8 @@ public struct AKLiquidGlassTextSettings {
         interactive: Bool = true,
         splitLetters: Bool = false,
         letterSpacing: Double = 2,
-        containerSpacing: Double = 24
+        containerSpacing: Double = 24,
+        lineSpacing: Double = 8
     ) {
         self.clear = clear
         self.tinted = tinted
@@ -51,6 +54,7 @@ public struct AKLiquidGlassTextSettings {
         self.splitLetters = splitLetters
         self.letterSpacing = letterSpacing
         self.containerSpacing = containerSpacing
+        self.lineSpacing = lineSpacing
     }
 }
 
@@ -103,24 +107,46 @@ public struct AKLiquidGlassText: View {
 
     /// Whole word as a single glass shape.
     private func word(fontSize: CGFloat) -> some View {
-        let measured = TextShape.measure(text, fontSize: fontSize, fontName: fontName)
+        let measured = TextShape.measure(
+            text,
+            fontSize: fontSize,
+            fontName: fontName,
+            lineSpacing: CGFloat(settings.lineSpacing)
+        )
         return GlassEffectContainer {
             Color.clear
                 .frame(width: max(measured.width, 1), height: measured.height)
-                .glassEffect(glass, in: TextShape(text: text, fontSize: fontSize, fontName: fontName))
+                .glassEffect(
+                    glass,
+                    in: TextShape(
+                        text: text,
+                        fontSize: fontSize,
+                        fontName: fontName,
+                        lineSpacing: CGFloat(settings.lineSpacing)
+                    )
+                )
         }
     }
 
     /// Each letter gets its own glass shape, allowing nearby letters to blend.
     private func letters(fontSize: CGFloat) -> some View {
-        GlassEffectContainer(spacing: CGFloat(settings.containerSpacing)) {
-            HStack(spacing: CGFloat(settings.letterSpacing)) {
-                ForEach(Array(text.enumerated()), id: \.offset) { _, character in
-                    let letter = String(character)
-                    let measured = TextShape.measure(letter, fontSize: fontSize, fontName: fontName)
-                    Color.clear
-                        .frame(width: max(measured.width, 1), height: measured.height)
-                        .glassEffect(glass, in: TextShape(text: letter, fontSize: fontSize, fontName: fontName))
+        let lines = text.components(separatedBy: .newlines)
+        let lineHeight = TextShape.measure("Ag", fontSize: fontSize, fontName: fontName).height
+
+        return GlassEffectContainer(spacing: CGFloat(settings.containerSpacing)) {
+            VStack(spacing: CGFloat(settings.lineSpacing)) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    HStack(spacing: CGFloat(settings.letterSpacing)) {
+                        ForEach(Array(line.enumerated()), id: \.offset) { _, character in
+                            let letter = String(character)
+                            let measured = TextShape.measure(letter, fontSize: fontSize, fontName: fontName)
+
+                            Color.clear
+                                .frame(width: max(measured.width, 1), height: lineHeight)
+                                .glassEffect(glass, in: TextShape(text: letter, fontSize: fontSize, fontName: fontName))
+                        }
+                    }
+                    .frame(height: lineHeight)
                 }
             }
             .animation(.bouncy, value: settings.letterSpacing)
@@ -129,9 +155,16 @@ public struct AKLiquidGlassText: View {
 
     private func fittedFontSize(availableWidth: CGFloat) -> CGFloat {
         let base = CGFloat(fontSize)
-        var width = TextShape.measure(text, fontSize: base, fontName: fontName).width
+        var width = TextShape.measure(
+            text,
+            fontSize: base,
+            fontName: fontName,
+            lineSpacing: CGFloat(settings.lineSpacing)
+        ).width
         if settings.splitLetters {
-            width += CGFloat(max(text.count - 1, 0)) * CGFloat(max(settings.letterSpacing, 0))
+            let lines = text.components(separatedBy: .newlines)
+            let gapCount = lines.reduce(0) { $0 + max($1.count - 1, 0) }
+            width += CGFloat(gapCount) * CGFloat(max(settings.letterSpacing, 0))
         }
         guard width > availableWidth, width > 0 else { return base }
         return max(base * availableWidth / width, 20)

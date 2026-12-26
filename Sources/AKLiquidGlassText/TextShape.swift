@@ -38,52 +38,90 @@ internal struct TextShape: Shape {
     var text: String
     var fontSize: CGFloat
     var fontName: String? = nil
+    var lineSpacing: CGFloat = 0
 
-    /// Typographic size of the text (width x ascent+descent).
-    static func measure(_ text: String, fontSize: CGFloat, fontName: String?) -> CGSize {
-        let line = makeLine(text, fontSize: fontSize, fontName: fontName)
-        var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-        let width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
-        return CGSize(width: ceil(CGFloat(width)), height: ceil(ascent + descent))
+    /// Typographic size of all lines, using the widest line as the shape width.
+    static func measure(
+        _ text: String,
+        fontSize: CGFloat,
+        fontName: String?,
+        lineSpacing: CGFloat = 0
+    ) -> CGSize {
+        let lines = makeLines(text, fontSize: fontSize, fontName: fontName)
+        let widths = lines.map { line -> CGFloat in
+            CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        }
+        let font = GlassFont.make(size: fontSize, postScriptName: fontName)
+        let lineHeight = CGFloat(CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
+        let totalHeight = lineHeight * CGFloat(lines.count) + lineSpacing * CGFloat(max(lines.count - 1, 0))
+
+        return CGSize(
+            width: ceil(widths.max() ?? 0),
+            height: ceil(max(lineHeight, totalHeight))
+        )
     }
 
-    private static func makeLine(_ text: String, fontSize: CGFloat, fontName: String?) -> CTLine {
+    private static func makeLines(_ text: String, fontSize: CGFloat, fontName: String?) -> [CTLine] {
         let font = GlassFont.make(size: fontSize, postScriptName: fontName)
-        let attributed = NSMutableAttributedString(string: text)
-        attributed.addAttribute(NSAttributedString.Key(kCTFontAttributeName as String), value: font, range: NSRange(location: 0, length: attributed.length))
-        return CTLineCreateWithAttributedString(attributed)
+        return text.components(separatedBy: .newlines).map { line in
+            let attributed = NSMutableAttributedString(string: line)
+            if !line.isEmpty {
+                attributed.addAttribute(
+                    NSAttributedString.Key(kCTFontAttributeName as String),
+                    value: font,
+                    range: NSRange(location: 0, length: attributed.length)
+                )
+            }
+            return CTLineCreateWithAttributedString(attributed)
+        }
     }
 
     func path(in rect: CGRect) -> Path {
-        let line = Self.makeLine(text, fontSize: fontSize, fontName: fontName)
-        var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        let lines = Self.makeLines(text, fontSize: fontSize, fontName: fontName)
+        let font = GlassFont.make(size: fontSize, postScriptName: fontName)
+        let ascent = CGFloat(CTFontGetAscent(font))
+        let descent = CGFloat(CTFontGetDescent(font))
+        let leading = CGFloat(CTFontGetLeading(font))
+        let lineHeight = ascent + descent + leading
+        let lineAdvance = lineHeight + lineSpacing
+        let totalHeight = lineHeight * CGFloat(lines.count)
+            + lineSpacing * CGFloat(max(lines.count - 1, 0))
+        let firstBaselineOffset = CGFloat(max(lines.count - 1, 0)) * lineAdvance
+        let flipTranslationY = rect.midY - totalHeight / 2 + ascent + firstBaselineOffset
 
         let outline = CGMutablePath()
-        let runs = (CTLineGetGlyphRuns(line) as? [CTRun]) ?? []
-        for run in runs {
-            let attributes = CTRunGetAttributes(run) as NSDictionary
-            guard let fontValue = attributes[kCTFontAttributeName as String] else { continue }
-            let runFont = fontValue as! CTFont
+        for (lineIndex, line) in lines.enumerated() {
+            let lineWidth = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            let originX = rect.midX - lineWidth / 2
+            let baselineOffset = CGFloat(lines.count - lineIndex - 1) * lineAdvance
+            let runs = (CTLineGetGlyphRuns(line) as? [CTRun]) ?? []
 
-            let count = CTRunGetGlyphCount(run)
-            var glyphs = [CGGlyph](repeating: 0, count: count)
-            var positions = [CGPoint](repeating: .zero, count: count)
-            CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
-            CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+            for run in runs {
+                let attributes = CTRunGetAttributes(run) as NSDictionary
+                guard let fontValue = attributes[kCTFontAttributeName as String] else { continue }
+                let runFont = fontValue as! CTFont
 
-            for index in 0..<count {
-                guard let glyphPath = CTFontCreatePathForGlyph(runFont, glyphs[index], nil) else { continue }
-                outline.addPath(glyphPath,
-                                transform: CGAffineTransform(translationX: positions[index].x,
-                                                             y: positions[index].y))
+                let count = CTRunGetGlyphCount(run)
+                var glyphs = [CGGlyph](repeating: 0, count: count)
+                var positions = [CGPoint](repeating: .zero, count: count)
+                CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+                CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+
+                for index in 0..<count {
+                    guard let glyphPath = CTFontCreatePathForGlyph(runFont, glyphs[index], nil) else { continue }
+                    outline.addPath(
+                        glyphPath,
+                        transform: CGAffineTransform(
+                            translationX: originX + positions[index].x,
+                            y: baselineOffset + positions[index].y
+                        )
+                    )
+                }
             }
         }
 
-        // Core Text is y-up with the baseline at 0. Flip and centre inside `rect`.
-        let originX = rect.midX - width / 2
-        let baselineY = rect.midY + (ascent - descent) / 2
-        let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: originX, ty: baselineY)
+        // Core Text uses a y-up coordinate system; flip and center the lines in the drawing rect.
+        let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: flipTranslationY)
         return Path(outline).applying(flip)
     }
 }

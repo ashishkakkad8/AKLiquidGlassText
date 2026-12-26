@@ -51,6 +51,18 @@ struct ContentView: View {
 
 `AKLiquidGlassText` fits the requested font size to its available width. Set `splitLetters` to `true` to give each character its own glass shape; adjust `letterSpacing` and `containerSpacing` to change how the shapes meet and blend. This view uses Apple's SwiftUI `glassEffect` APIs, so it requires iOS 26 or macOS 26 or later. The system font is used by default (rounded and heavy on iOS). Set a custom font by its PostScript name with `.glassFont("AvenirNext-Heavy")`; if that font is not installed or registered in the app, the system font is used.
 
+### Multiline text
+
+Use newline characters (`\n`) to render explicit lines. This works with the whole-word glass shape and with `splitLetters`; `lineSpacing` controls vertical space between lines.
+
+```swift
+AKLiquidGlassText(
+    text: "Liquid\nGlass",
+    fontSize: 100,
+    settings: .init(clear: true, lineSpacing: 12)
+)
+```
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
